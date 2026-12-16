@@ -7,7 +7,7 @@ on:
             required: true
             type: string
         ARTIFACT_RETENTION_DAYS:
-            description: 'Number of days to retain build artifacts'
+            description: 'Unused: nothing is uploaded any more. Kept so existing callers still work'
             required: false
             type: number
             default: 1
@@ -25,30 +25,37 @@ on:
             required: true
             type: string
 jobs:
-    unit_tests:
-      runs-on: windows-latest
-      name: Run unit tests
-
-      steps:
+  unit_tests:
+    name: Run unit tests
+    # Linux runners bill at half the Windows rate.
+    runs-on: ubuntu-latest
+    steps:
       - name: Checkout code
-        uses: actions/checkout@v4.1.7
+        uses: actions/checkout@v4
+
       - name: Setup .NET
-        uses: actions/setup-dotnet@v4.0.1
+        uses: actions/setup-dotnet@v4
         with:
-            dotnet-version: ${{ inputs.DOTNET_VERSION }}
-        
+          dotnet-version: ${{ inputs.DOTNET_VERSION }}
+
+      # Keyed on the project files and central package versions, so it only changes when a dependency does.
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
       - name: Add GitHub NuGet Source
-        run: |
-          echo Adding NuGet Source
-          dotnet nuget add source --username ${{inputs.USER_NAME}} --password ${{ secrets.PACKAGE_MANAGER_TOKEN }} --store-password-in-clear-text --name github ${{vars.PRIVATE_NUGET_FEED}}
+        run: dotnet nuget add source --username ${{ inputs.USER_NAME }} --password ${{ secrets.PACKAGE_MANAGER_TOKEN }} --store-password-in-clear-text --name github ${{ vars.PRIVATE_NUGET_FEED }}
         working-directory: ${{ inputs.WORKING_DIRECTORY }}
-        
+
       - name: Restore dependencies
-        run: dotnet restore ${{inputs.SOLUTION_RELATIVE_PATH}}
+        run: dotnet restore ${{ inputs.SOLUTION_RELATIVE_PATH }}
         working-directory: ${{ inputs.WORKING_DIRECTORY }}
         env:
           NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run tests
-        run: dotnet test ${{inputs.SOLUTION_RELATIVE_PATH}} --no-restore --filter TestCategory=Unit
+        run: dotnet test ${{ inputs.SOLUTION_RELATIVE_PATH }} --no-restore --filter TestCategory=Unit
         working-directory: ${{ inputs.WORKING_DIRECTORY }}

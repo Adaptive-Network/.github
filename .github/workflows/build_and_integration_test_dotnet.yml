@@ -7,7 +7,7 @@ on:
             required: true
             type: string
         ARTIFACT_RETENTION_DAYS:
-            description: 'Number of days to retain build artifacts'
+            description: 'Unused: nothing is uploaded any more. Kept so existing callers still work'
             required: false
             type: number
             default: 1
@@ -24,33 +24,41 @@ on:
             description: 'The relative path of the solution'
             required: true
             type: string
+# One job runs the unit and integration tests together: one runner, one restore, one build (dotnet test builds the
+# solution itself, so the separate build job and its upload are gone).
 jobs:
-    build:
-      uses: adaptive-network/.github/.github/workflows/build_dotnet.yml@release
-      with:
-        USER_NAME: ${{ inputs.USER_NAME }}
-        ARTIFACT_RETENTION_DAYS: ${{ inputs.ARTIFACT_RETENTION_DAYS }}
-        WORKING_DIRECTORY: ${{ inputs.WORKING_DIRECTORY }}
-        DOTNET_VERSION: ${{ inputs.DOTNET_VERSION }}
-        SOLUTION_RELATIVE_PATH: ${{inputs.SOLUTION_RELATIVE_PATH}}
-      secrets: inherit
-    unit_tests:
-        uses: adaptive-network/.github/.github/workflows/unit_test_dotnet.yml@release
-        needs: build
+  tests:
+    name: Build and run unit and integration tests
+    # Linux runners bill at half the Windows rate.
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
         with:
-          USER_NAME: ${{ inputs.USER_NAME }}
-          ARTIFACT_RETENTION_DAYS: ${{ inputs.ARTIFACT_RETENTION_DAYS }}
-          WORKING_DIRECTORY: ${{ inputs.WORKING_DIRECTORY }}
-          DOTNET_VERSION: ${{ inputs.DOTNET_VERSION }}
-          SOLUTION_RELATIVE_PATH: ${{inputs.SOLUTION_RELATIVE_PATH}}
-        secrets: inherit
-    integration_tests:
-        uses: adaptive-network/.github/.github/workflows/integration_test_dotnet.yml@release
-        needs: build
+          dotnet-version: ${{ inputs.DOTNET_VERSION }}
+
+      # Keyed on the project files and central package versions, so it only changes when a dependency does.
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
         with:
-          USER_NAME: ${{ inputs.USER_NAME }}
-          ARTIFACT_RETENTION_DAYS: ${{ inputs.ARTIFACT_RETENTION_DAYS }}
-          WORKING_DIRECTORY: ${{ inputs.WORKING_DIRECTORY }}
-          DOTNET_VERSION: ${{ inputs.DOTNET_VERSION }}
-          SOLUTION_RELATIVE_PATH: ${{inputs.SOLUTION_RELATIVE_PATH}}
-        secrets: inherit
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.Packages.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Add GitHub NuGet Source
+        run: dotnet nuget add source --username ${{ inputs.USER_NAME }} --password ${{ secrets.PACKAGE_MANAGER_TOKEN }} --store-password-in-clear-text --name github ${{ vars.PRIVATE_NUGET_FEED }}
+        working-directory: ${{ inputs.WORKING_DIRECTORY }}
+
+      - name: Restore dependencies
+        run: dotnet restore ${{ inputs.SOLUTION_RELATIVE_PATH }}
+        working-directory: ${{ inputs.WORKING_DIRECTORY }}
+        env:
+          NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Testcontainers uses the runner's own Docker, so no Docker service container is needed.
+      - name: Run tests
+        run: dotnet test ${{ inputs.SOLUTION_RELATIVE_PATH }} --no-restore --filter "TestCategory=Unit|TestCategory=Integration"
+        working-directory: ${{ inputs.WORKING_DIRECTORY }}
